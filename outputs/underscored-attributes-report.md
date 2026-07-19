@@ -1,88 +1,88 @@
-# Swift underscored attributes 検証レポート
+# Swift Underscored Attributes Validation Report
 
-測定日: 2026-07-20
-対象: MobileKV、Apple Swift 6.4 / 6.3、arm64 macOS Release build
+Date measured: 2026-07-20
+Scope: MobileKV, Apple Swift 6.4 / 6.3, arm64 macOS Release builds
 
-## 結論
+## Conclusion
 
-underscored attributeを広く付ける方針は採用しませんでした。Swift公式の警告どおり、意味を手で保証できないoptimizer contractは正しさを壊し得るためです。
+We rejected the broad application of underscored attributes. As the official Swift documentation warns, optimizer contracts whose semantics cannot be guaranteed manually can compromise correctness.
 
-実際に採用したのは次の2点です。
+We adopted only the following two uses:
 
-1. `@_assemblyVision`のRelease診断で、SST point lookupに残るallocation、copy、非inline callを特定した。
-2. raw byteだけを扱う小さなprimitiveへ`@_noLocks + @inline(__always)`を限定し、将来allocationやlockを混入させないcompiler checkにした。
+1. Release diagnostics from `@_assemblyVision` identified allocations, copies, and non-inlined calls remaining in the SST point-lookup path.
+2. We restricted `@_noLocks + @inline(__always)` to small primitives that operate only on raw bytes, making the compiler check that future changes do not introduce allocations or locks.
 
-実性能のownership改善にはunderscored spellingではなく、安定した`consuming`を`WriteBatch.put/delete`へ採用しました。
+For the ownership optimization that produced a measurable performance improvement, we used the stable `consuming` modifier on `WriteBatch.put/delete` rather than an underscored spelling.
 
-## 属性ごとの判定
+## Decision by Feature
 
-| 機能 | 判定 | 理由 |
+| Feature | Decision | Rationale |
 |---|---|---|
-| `@_assemblyVision` | 診断時のみ使用 | source-levelのruntime hazardとinline cost/benefitをRelease codeで確認できる |
-| `@_noLocks` | raw leafのみ採用 | allocation/lock-free invariantをcompilerに検査させられる。速度を直接上げる属性ではない |
-| `consuming` | `WriteBatch`へ採用 | 安定したownership modifier。不要なretain/releaseをcode generationから除去できた |
-| `@_transparent` | 不採用 | `-Onone`でも診断前に強制inlineされ、debug semanticsとbodyの固定化が目的に合わない |
-| `@_specialize` | 不採用 | Release WMOが`Array` / `ArraySlice`の必要な特殊化を既に生成していた |
-| `@_optimize(speed)` | 不採用 | Releaseは既にspeed optimizationであり重複する |
-| `@_effects(...)` | 不採用 | `Data`のARC/COW calling conventionを含む契約違反はundefined behaviorになる |
-| `@_semantics` | 不採用 | Swift optimizerが認識するstdlib semanticsではなく、任意の高速化指定として使えない |
-| `@_borrowed` / `@_owned` | 不採用 | parameter ownershipの用途ではなく、`@_owned`はexperimental flagも必要だった |
-| `@_alwaysEmitIntoClient` | 不採用 | client callは消えたが、9組のpaired中央値は約+1.45%、stable throughputは約-0.94%だった |
-| `@export(implementation)` | 不採用 | 上記の正式版。測定上の利益が採用水準に届かなかった |
+| `@_assemblyVision` | Diagnostics only | Exposes source-level runtime hazards and inlining cost/benefit information in optimized Release code |
+| `@_noLocks` | Adopted only on raw leaf functions | Lets the compiler check the allocation- and lock-free invariant; it does not directly improve speed |
+| `consuming` | Adopted for `WriteBatch` | Stable ownership modifier; eliminated unnecessary retain/release operations from generated code |
+| `@_transparent` | Rejected | Forces inlining before diagnostics even under `-Onone`; its debug semantics and body-freezing behavior do not fit this use case |
+| `@_specialize` | Rejected | Release WMO already generated the required `Array` / `ArraySlice` specializations |
+| `@_optimize(speed)` | Rejected | Redundant because Release builds already use speed optimization |
+| `@_effects(...)` | Rejected | Violating the contract, including assumptions involving `Data` ARC/COW calling conventions, produces undefined behavior |
+| `@_semantics` | Rejected | This code does not implement standard-library semantics recognized by the Swift optimizer, so the attribute cannot serve as an arbitrary optimization directive |
+| `@_borrowed` / `@_owned` | Rejected | These attributes do not express parameter ownership, and `@_owned` also required an experimental feature flag |
+| `@_alwaysEmitIntoClient` | Rejected | Client-side calls disappeared, but the median paired engine-throughput ratio across nine pairs improved by only about 1.45%, while median stable throughput regressed by about 0.94% |
+| `@export(implementation)` | Rejected | This is the formalized version of the preceding attribute; the measured benefit did not meet the acceptance threshold |
 
-## 実装した変更
+## Implemented Changes
 
-- `RawBinaryReader`を追加し、`Data.withUnsafeBytes`のscope内だけでSST data blockを読む。
-- restart offsetは全件の順序と範囲を検証した後、配列へcopyせずblock末尾からin-placeで読む。
-- binary search中のrestart keyは一時`Data`へcopyせず、target keyのraw bytesと直接比較する。
-- prefix-compressed keyのlinear scanだけは、次entryが前keyを参照するためowned `Data`を再利用する。
-- valueを返す場合だけowned `Data`へcopyする。
-- malformed entry header、restart metadata、value length、tombstone、unknown kindの境界testを追加した。
+- Added `RawBinaryReader`, which reads an SST data block only within the scope of `Data.withUnsafeBytes`.
+- After validating the ordering and range of every restart offset, read the offsets in place from the end of the block instead of copying them into an array.
+- During binary search, compare restart keys directly with the target key's raw bytes instead of copying them into temporary `Data` values.
+- Reuse owned `Data` only during the linear scan of prefix-compressed keys, where each subsequent entry refers to the previous key.
+- Copy into owned `Data` only when returning a value.
+- Added boundary tests for malformed entry headers, restart metadata, value lengths, tombstones, and unknown kinds.
 
-## 変更単体のA/B
+## Isolated A/B Measurement
 
-条件: 100,000 entries、1,024-byte values、mmap readrandom、同一store、warmup後9組AB/BA。
+Conditions: 100,000 entries, 1,024-byte values, mmap `readrandom`, the same store, and nine AB/BA pairs after warmup.
 
-| 指標 | 変更前 | raw parser | 差 |
+| Metric | Before | Raw parser | Difference |
 |---|---:|---:|---:|
-| Engine throughput中央値 | 689,250 ops/s | 813,874 ops/s | +18.1% |
-| Paired ratio中央値 | — | — | +16.9% |
+| Median engine throughput | 689,250 ops/s | 813,874 ops/s | +18.1% |
+| Median paired ratio | — | — | +16.9% |
 | p50 | 1.416 µs | 1.167 µs | -17.6% |
 | `MobileKV.o __text` | 235,956 bytes | 238,192 bytes | +0.95% |
-| Benchmark executable | baseline | +4,336 bytes | +0.55% |
+| Benchmark executable | Baseline | +4,336 bytes | +0.55% |
 
-`@_noLocks`単独の効果ではありません。allocation除去、borrowed raw比較、bounds validationの集約を含むparser設計の効果です。
+This is not an isolated effect of `@_noLocks`. It is the result of the parser design as a whole, including allocation removal, borrowed raw-byte comparison, and consolidated bounds validation.
 
-`WriteBatch.put/delete`の`consuming`は、100万件、64-byte value、batch 100の11組AB/BAでforeground throughputのpaired中央値が約+2.05%、11組中10組で改善しました。p50/p95は約1.7%/4.0%短縮し、stable throughputは実質横ばいでした。
+For `consuming` on `WriteBatch.put/delete`, an 11-pair AB/BA test with 1,000,000 entries, 64-byte values, and batches of 100 improved the median paired foreground-throughput ratio by about 2.05%. Ten of the 11 pairs improved. p50 and p95 decreased by about 1.7% and 4.0%, respectively, while stable throughput was effectively unchanged.
 
-## 最終sourceとLevelDB
+## Final Source Compared with LevelDB
 
-条件: 100,000 entries、1,024-byte values、natural-close store、checksum verification有効、OS page cache warm。mmap random readは11組をMobileKV→LevelDB / LevelDB→MobileKV（ML/LM）の交互順で測定しました。
+Conditions: 100,000 entries, 1,024-byte values, a naturally closed store, checksum verification enabled, and a warm OS page cache. The mmap random-read comparison used 11 pairs in alternating MobileKV -> LevelDB and LevelDB -> MobileKV order (ML/LM).
 
-| 指標 | MobileKV | LevelDB | MobileKV / LevelDB |
+| Metric | MobileKV | LevelDB | MobileKV / LevelDB |
 |---|---:|---:|---:|
 | mmap random-read throughput | 726,791 ops/s | 616,858 ops/s | 1.178x |
-| p50 | 1.292 µs | 1.500 µs | 13.9%小さい |
-| p95 | 1.959 µs | 2.167 µs | 9.6%小さい |
-| p99 | 2.542 µs | 2.917 µs | 12.9%小さい |
+| p50 | 1.292 µs | 1.500 µs | 13.9% lower |
+| p95 | 1.959 µs | 2.167 µs | 9.6% lower |
+| p99 | 2.542 µs | 2.917 µs | 12.9% lower |
 | Peak RSS | 134.91 MB | 114.13 MB | 1.18x |
 
-MobileKVは11組すべてでLevelDBを上回り、paired ratio中央値は約1.174xでした。一方、mmapのpeak RSSは約18%大きいため、モバイル既定は引き続きbounded `pread` + block cacheです。
+MobileKV outperformed LevelDB in all 11 pairs, with a median paired ratio of approximately 1.174x. However, mmap peak RSS was about 18% higher, so the mobile default remains bounded `pread` with a block cache.
 
-## 正しさと互換性
+## Correctness and Compatibility
 
-- Swift 6.4 Release: 37 tests / 12 suites pass
-- Swift 6.3 Release: 37 tests / 12 suites pass
-- AddressSanitizer: 37 tests pass
-- ThreadSanitizer: 37 tests pass
-- Xcode MCP: iPhone 17 Pro / iOS 27.0 Simulator向けbuild成功、error/warningなし
-- crash recovery: 20,000 acknowledged recordsを10回、計200,000 recordsすべて再open・照合成功
-- on-disk format変更なし
-- 既存の直接callはsource compatible。`consuming`はcallerが値を後で使う場合にSwiftがcopyを挿入する。binary frameworkとして配布済みの場合はownership conventionを含むABI再検証が必要
+- Swift 6.4 Release: 37 tests across 12 suites passed
+- Swift 6.3 Release: 37 tests across 12 suites passed
+- AddressSanitizer: 37 tests passed
+- ThreadSanitizer: 37 tests passed
+- Xcode MCP: the build for iPhone 17 Pro / iOS 27.0 Simulator succeeded with no errors or warnings
+- Crash recovery: all 20,000 acknowledged records were reopened and verified in each of 10 runs, for 200,000 records in total
+- No change to the on-disk format
+- Existing direct call sites remain source-compatible. If a caller uses a value after passing it to a `consuming` parameter, Swift inserts a copy. A binary framework that has already been distributed requires ABI revalidation that includes ownership conventions
 
-underscored attributesのsemanticsは将来変わり得ます。`@_noLocks`はraw leafに局所化されているため、toolchain更新時にcompile failureまたはcode-generation差分が出た場合は、そのleafだけを再監査します。
+The semantics of underscored attributes may change in future toolchains. Because `@_noLocks` is localized to raw leaf functions, a future compilation failure or code-generation change requires re-auditing only those leaves.
 
-## 参照資料
+## References
 
 - [Swift Underscored Attributes Reference](https://github.com/swiftlang/swift/blob/main/docs/ReferenceGuides/UnderscoredAttributes.md)
 - [Swift `@_transparent` semantics](https://github.com/swiftlang/swift/blob/main/docs/TransparentAttr.md)

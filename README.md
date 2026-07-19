@@ -1,47 +1,47 @@
 # MobileKV
 
-MobileKV は、iOS アプリ内のプライベートな永続データを対象にした、Swift API の LSM-tree 型 Key-Value Store です。WAL、memtable、SST、snapshot、flush、compaction、クラッシュ復旧までを実装しています。
+MobileKV is an LSM-tree key-value store with a Swift API, designed for private, persistent data within iOS apps. It implements a WAL, a memtable, SSTs, snapshots, flushing, compaction, and crash recovery.
 
-macOS の Apple Silicon ホストで行った同条件の比較では、LevelDB に対して次の結果になりました。
+In a like-for-like comparison on an Apple Silicon macOS host, MobileKV produced the following results against LevelDB:
 
-- buffered の連続書き込みは、engine throughput で約 4.89 倍、open/close を含む stable throughput で約 1.90 倍
-- mmap のランダム読み込みは約 1.18 倍。11組の交互測定すべてで LevelDB を上回った
-- OS page cache warm の read/write 混在 workload は約 1.50 倍。ただし p50/p95 latency と RSS は LevelDB より悪い
-- strict durability の連続書き込みは3-run中央値で engine throughput 約 1.07 倍。差の確証には追加反復が必要
+- Buffered sequential writes achieved approximately 4.89 times the engine throughput and approximately 1.90 times the stable throughput, including open/close.
+- Random mmap reads achieved approximately 1.18 times the throughput and outperformed LevelDB in all 11 alternating measurement pairs.
+- A mixed read/write workload with a warm OS page cache achieved approximately 1.50 times the throughput, although its p50/p95 latency and RSS were worse than LevelDB.
+- For sequential writes with strict durability, the 3-run median engine throughput was approximately 1.07 times that of LevelDB. Additional repetitions are required to establish the difference conclusively.
 
-これは対象を固定したホスト benchmark では LevelDB を上回った、という性能根拠です。一方、物理 iPhone での throughput、energy、thermal throttling、実ストレージ特性はまだ測定していません。モバイル実機で LevelDB を上回ることは、現時点では主張しません。測定条件と全結果は [outputs/benchmark-report.md](outputs/benchmark-report.md) に記載しています。
+These results provide evidence that MobileKV outperforms LevelDB in this fixed-scope host benchmark. However, throughput, energy use, thermal throttling, and real storage characteristics have not yet been measured on a physical iPhone. We do not currently claim that MobileKV outperforms LevelDB on real mobile hardware. The measurement conditions and complete results are documented in [outputs/benchmark-report.md](outputs/benchmark-report.md).
 
-## 対応環境
+## Supported environments
 
-- Swift 6（Swift 6.3 / 6.4 で検証）
-- iOS 17 以降
-- macOS 14 以降
+- Swift 6 (verified with Swift 6.3 / 6.4)
+- iOS 17 or later
+- macOS 14 or later
 - Swift Package Manager
 
-## 設計
+## Design
 
-書き込みは、CRC32C 付き WAL に atomic batch として記録してから memtable に反映します。memtable が設定サイズに達すると、新しい WAL に切り替えながら immutable memtable を SST に flush します。SST は約 4 KiB の prefix-compressed block、restart point、Bloom filter、block CRC を持ちます。manifest は checksum 付きの完全な状態 snapshot として、temp file、同期、rename、directory sync の順で置き換えます。
+Writes are first recorded as atomic batches in a CRC32C-protected WAL and then applied to the memtable. When the memtable reaches its configured size, MobileKV switches to a new WAL and flushes the immutable memtable to an SST. Each SST contains approximately 4 KiB prefix-compressed blocks, restart points, a Bloom filter, and block CRCs. The manifest is a checksummed snapshot of the complete state and is replaced in this order: temporary file, sync, rename, and directory sync.
 
-主な性質は次のとおりです。
+Its primary properties are:
 
-- `Database` は同期 API かつ thread-safe。アプリ側で actor や queue の境界を選べる
-- `WriteBatch` 内の put/delete は一つの WAL record として atomic に commit
-- torn WAL の末尾は reopen 時に検出して切り詰め、途中の破損は corruption error にする
-- snapshot は参照が生きている間、必要な古い version を compaction から保護
-- immutable な `TableVersion` により、compaction と並行する reader が安全に旧 SST を参照できる
-- compaction は k-way streaming merge。時間または入力 byte 数で中断でき、manifest publish 前なら一時出力を破棄する
-- foreground flush は実行中の compaction に cooperative interruption を要求する
-- buffered read は `pread` と上限付き LRU cache を使い、モバイル向けの既定値として RSS を抑える
-- mmap read は read-heavy workload 向け。syscall と block copy を減らせるが、resident memory が cache 上限を超え得る
-- SST point lookup は一度だけ pin した raw buffer を境界付きで読み、restart offset を検証後に in-place 参照する。lookup ごとの配列生成と restart key の一時 `Data` を作らない
-- canonical user data と rebuildable cache を区別し、backup exclusion と iOS Data Protection class を directory 境界で設定
-- CRC32C は Apple Silicon で ARMv8 hardware CRC を使う小さな C shim を含む。DB の API、状態管理、LSM 実装は Swift
+- `Database` provides a synchronous, thread-safe API, allowing the app to choose its own actor or queue boundary.
+- Puts and deletes within a `WriteBatch` are committed atomically as a single WAL record.
+- A torn WAL tail is detected and truncated on reopen, while corruption in the middle of a WAL produces a corruption error.
+- A snapshot protects the required older versions from compaction for as long as the snapshot remains referenced.
+- Immutable `TableVersion` instances allow readers running concurrently with compaction to reference old SSTs safely.
+- Compaction uses a k-way streaming merge. It can be interrupted by elapsed time or input byte count, and discards temporary output if interruption occurs before the manifest is published.
+- A foreground flush requests cooperative interruption of an active compaction.
+- The mobile-oriented default uses buffered reads with `pread` and a bounded LRU cache to limit RSS.
+- Memory-mapped reads are intended for read-heavy workloads. They reduce syscalls and block copies, but resident memory can exceed the cache limit.
+- An SST point lookup performs bounds-checked reads from a raw buffer pinned once and reads restart offsets in place after validating them. It does not construct an array for each lookup or create temporary `Data` for restart keys.
+- MobileKV distinguishes canonical user data from rebuildable caches and configures backup exclusion and the iOS Data Protection class at the directory boundary.
+- CRC32C includes a small C shim that uses ARMv8 hardware CRC on Apple Silicon. The database API, state management, and LSM implementation are written in Swift.
 
-既定値は `.barrier` durability、4 MiB memtable、8 MiB block cache、`.buffered` SST read、`.userData`、`.completeUntilFirstAuthentication` です。
+The defaults are `.barrier` durability, a 4 MiB memtable, an 8 MiB block cache, `.buffered` SST reads, `.userData`, and `.completeUntilFirstAuthentication`.
 
 ## API
 
-`Database` の call は同期的です。UI アプリでは main actor から直接呼び続けず、専用 actor または serial executor の中で所有してください。
+Calls to `Database` are synchronous. In a UI app, do not repeatedly call it directly from the main actor; instead, own it within a dedicated actor or serial executor.
 
 ```swift
 import Foundation
@@ -88,34 +88,34 @@ database.releaseCachedBlocks()
 print(value as Any, rows.count, result, database.metrics)
 ```
 
-`Durability` は用途に合わせて選びます。
+Choose `Durability` according to the use case.
 
-- `.buffered`: OS page cache への書き込み後に acknowledge。最速だが電源断で直近の write を失い得る
-- `.barrier`: `F_BARRIERFSYNC`、利用できない場合は `fsync`。通常の app data 向けの既定値
-- `.strict`: `F_FULLFSYNC` 完了後に acknowledge。canonical data の強い永続性が必要な箇所向け
+- `.buffered`: Acknowledges after writing to the OS page cache. This is the fastest option, but a power loss can discard recent writes.
+- `.barrier`: Uses `F_BARRIERFSYNC`, or `fsync` when it is unavailable. This is the default for ordinary app data.
+- `.strict`: Acknowledges after `F_FULLFSYNC` completes. Use this where canonical data requires strong persistence.
 
-read-heavy で RSS に余裕がある場合のみ `sstableReadMode: .memoryMapped` を検討してください。memory warning や background transition では `releaseCachedBlocks()` が raw block cache と mmap resident page の解放を OS に要求します。
+Consider `sstableReadMode: .memoryMapped` only for read-heavy workloads with sufficient RSS headroom. On a memory warning or background transition, `releaseCachedBlocks()` asks the OS to release the raw block cache and resident mmap pages.
 
-## ビルドとテスト
+## Build and test
 
-Documents 配下が File Provider 管理の場合、SwiftPM の build artifact に Finder metadata が付いて codesign が失敗することがあります。この workspace では scratch path を `/tmp` に置きます。
+When the Documents directory is managed by File Provider, Finder metadata can be attached to SwiftPM build artifacts and cause codesign to fail. In this workspace, place the scratch path under `/tmp`.
 
 ```bash
 swift test --scratch-path /tmp/mobilekv-test-build
 swift build -c release --scratch-path /tmp/mobilekv-release-build
 ```
 
-テストは WAL の torn tail、途中破損、SST bit flip、snapshot、flush/compaction/reopen、compaction interruption、mmap cache release、storage policy、および 1,000 operation の reference model 比較を含みます。
+The tests cover torn WAL tails, midstream corruption, SST bit flips, snapshots, flush/compaction/reopen behavior, compaction interruption, mmap cache release, storage policy, and a 1,000-operation comparison against a reference model.
 
-### Swift compiler の性能契約
+### Swift compiler performance contracts
 
-Swift の underscored attributes は通常の最適化指定として広く付けていません。`@_assemblyVision` で Release code を診断し、実際に残っていた allocation と call を特定した上で、SST raw reader の小さな byte primitive だけへ `@_noLocks` を付けています。これは速度を直接上げる属性ではなく、将来その leaf へ allocation や lock を混入させない compiler check です。
+Swift underscored attributes are not applied broadly as general optimization directives. After diagnosing Release code with `@_assemblyVision` and identifying the allocations and calls that actually remained, `@_noLocks` is applied only to the small byte primitives in the SST raw reader. This attribute does not directly increase speed; it is a compiler check that prevents allocations or locks from being introduced into those leaf functions in the future.
 
-`@_transparent`、`@_effects`、`@_specialize`、`@_alwaysEmitIntoClient` は個別に code generation を確認し、採用余地が残る候補には反復 benchmark も実施しました。debug semantics、undefined behavior、既存の自動 specialization、または測定上の効果不足を理由に shipping source へは採用していません。`WriteBatch` の buffer ownership には安定した `consuming` を使用しています。
+The code generation for `@_transparent`, `@_effects`, `@_specialize`, and `@_alwaysEmitIntoClient` was evaluated individually, and candidates that still appeared viable were subjected to repeated benchmarks. They were not adopted in shipping source because of debug semantics, undefined behavior, existing automatic specialization, or insufficient measured benefit. `WriteBatch` uses the stable `consuming` keyword for buffer ownership.
 
-## iOS デモ
+## iOS demo
 
-デモは `Demo/Sources` にあり、Tuist の `Project.swift` から iOS 17 app を生成します。
+The demo lives in `Demo/Sources`; its iOS 17 app is generated from the Tuist `Project.swift` manifest.
 
 ```bash
 mise exec tuist@4.201.0 -- tuist generate \
@@ -125,20 +125,20 @@ mise exec tuist@4.201.0 -- tuist generate \
 open MobileKVDemo.xcworkspace
 ```
 
-`MobileKVDemo-Workspace` scheme を iOS Simulator で実行します。画面から次を確認できます。
+Run the `MobileKVDemo-Workspace` scheme in the iOS Simulator. The UI demonstrates:
 
-- 1,000 row の deterministic seed
-- point put/delete と bytewise prefix scan
-- mutable memtable の SST flush
-- 2 秒 budget の compaction と cooperative interruption
-- block cache release
-- WAL、SST、cache、sequence、snapshot の metrics
-- close/reopen 後の復旧
-- background transition と memory warning に連動した bounded maintenance
+- Seeding 1,000 deterministic rows
+- Point puts/deletes and bytewise prefix scans
+- Flushing a mutable memtable to an SST
+- Compaction with a 2-second budget and cooperative interruption
+- Block cache release
+- WAL, SST, cache, sequence, and snapshot metrics
+- Recovery after close/reopen
+- Bounded maintenance tied to background transitions and memory warnings
 
-## ベンチマーク
+## Benchmarks
 
-MobileKV runner は一回の結果を JSON で出力します。
+The MobileKV runner emits one result as JSON per run.
 
 ```bash
 swift run -c release \
@@ -156,7 +156,7 @@ swift run -c release \
   --reset
 ```
 
-同じ natural-close store を mmap でランダム読み込みする例です。
+The following example performs random mmap reads against the same natural-close store.
 
 ```bash
 swift run -c release \
@@ -173,7 +173,7 @@ swift run -c release \
   --maintenance close
 ```
 
-LevelDB/SQLite baseline は共通の deterministic dataset と operation generator を使う native runner です。LevelDB checkout は指定 commit に固定され、違う commit では build script が停止します。
+The LevelDB/SQLite baseline is a native runner that uses a shared deterministic dataset and operation generator. The LevelDB checkout is pinned to the specified commit, and the build script stops if a different commit is checked out.
 
 ```bash
 git clone https://github.com/google/leveldb work/leveldb
@@ -213,18 +213,18 @@ Benchmarks/build-native-baseline.sh \
   --verify-checksums true
 ```
 
-`operationsPerSecond` / `throughput_ops_per_second` は timed public-engine call の throughput です。`stableOperationsPerSecond` は MobileKV の open、workload、指定 maintenance、close を含みます。write latency の percentile は個々の put ではなく batch 全体の latency です。
+`operationsPerSecond` and `throughput_ops_per_second` report throughput for timed calls to each engine's public API. `stableOperationsPerSecond` includes opening MobileKV, running the workload and specified maintenance, and closing MobileKV. Write-latency percentiles measure the latency of an entire batch, not individual puts.
 
-## 現在の制約
+## Current limitations
 
-- 一つの process 内での single-writer store。App Group を使う複数 process からの同時利用には対応しない
-- group commit queue はない。複数 mutation は明示的に `WriteBatch` にまとめる
-- value compression は未実装
-- range scan は visible entry を materialize して sort する。大規模 scan 向け streaming cursor は未実装
-- manifest は checksum 付き完全 snapshot であり、履歴 log ではない
-- compaction は現在の SST 全体を一つの run に merge する。中断時は immutable input から再開ではなく再実行する
-- mmap は 8 MiB block-cache limit とは別に SST page を resident にし得る。既定の buffered mode より RSS が大きい
-- simulator の機能検証はできるが、simulator のベンチ結果は iPhone の性能根拠にはならない
-- 物理 iPhone での性能、energy、thermal、storage pressure、長時間 soak、実際の電源断試験は未検証
+- The store supports a single writer within one process. Concurrent use from multiple processes through an App Group is not supported.
+- There is no group commit queue. Combine multiple mutations explicitly in a `WriteBatch`.
+- Value compression is not implemented.
+- Range scans materialize and sort visible entries. A streaming cursor for large scans is not implemented.
+- The manifest is a checksummed complete snapshot, not a historical log.
+- Compaction merges all current SSTs into a single run. After interruption, it runs again from immutable input rather than resuming.
+- Memory mapping can make SST pages resident independently of the 8 MiB block-cache limit. Its RSS is higher than the default buffered mode.
+- The simulator can verify functionality, but simulator benchmark results are not evidence of iPhone performance.
+- Performance, energy use, thermals, storage pressure, long-running soak testing, and real power-loss testing on a physical iPhone remain unverified.
 
-このため、現状は性能根拠と復旧 test を持つ強い prototype です。production database として採用する前に、対象 iPhone 世代・実データ分布・アプリの lifecycle を使った実機 benchmark と長時間の fault injection が必要です。
+MobileKV is therefore currently a strong prototype with performance evidence and recovery tests. Before adopting it as a production database, benchmark it on physical devices and perform long-running fault injection using the target iPhone generation, real data distribution, and the app's lifecycle.
