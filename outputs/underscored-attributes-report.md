@@ -3,6 +3,8 @@
 Date measured: 2026-07-20
 Scope: MobileKV, Apple Swift 6.4 / 6.3, arm64 macOS Release builds
 
+Naming note: this report was recorded before the public Swift module was renamed to `KeyValueStore`. Historical `MobileKV` labels and measured object-file names are retained as provenance.
+
 ## Conclusion
 
 We rejected the broad application of underscored attributes. As the official Swift documentation warns, optimizer contracts whose semantics cannot be guaranteed manually can compromise correctness.

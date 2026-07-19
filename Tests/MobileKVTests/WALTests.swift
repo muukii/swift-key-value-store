@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 import Testing
-@testable import MobileKV
+@testable import KeyValueStore
 
 @Suite("Write-ahead log")
 struct WALTests {

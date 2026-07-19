@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import MobileKV
+import KeyValueStore
 
 private enum BenchmarkError: Error, CustomStringConvertible {
   case usage(String)

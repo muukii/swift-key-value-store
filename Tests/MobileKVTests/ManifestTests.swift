@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import MobileKV
+@testable import KeyValueStore
 
 @Suite("Manifest")
 struct ManifestTests {

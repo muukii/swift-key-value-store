@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import MobileKV
+import KeyValueStore
 
 /// Cross-process probe used to verify recovery after an ungraceful exit.
 ///

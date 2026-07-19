@@ -1,15 +1,17 @@
-# MobileKV
+# KeyValueStore
 
-MobileKV is an LSM-tree key-value store with a Swift API, designed for private, persistent data within iOS apps. It implements a WAL, a memtable, SSTs, snapshots, flushing, compaction, and crash recovery.
+KeyValueStore is an LSM-tree key-value store with a Swift API, designed for private, persistent data within iOS apps. It implements a WAL, a memtable, SSTs, snapshots, flushing, compaction, and crash recovery.
 
-In a like-for-like comparison on an Apple Silicon macOS host, MobileKV produced the following results against LevelDB:
+In a like-for-like comparison on an Apple Silicon macOS host, KeyValueStore produced the following results against LevelDB:
 
 - Buffered sequential writes achieved approximately 4.89 times the engine throughput and approximately 1.90 times the stable throughput, including open/close.
 - Random mmap reads achieved approximately 1.18 times the throughput and outperformed LevelDB in all 11 alternating measurement pairs.
 - A mixed read/write workload with a warm OS page cache achieved approximately 1.50 times the throughput, although its p50/p95 latency and RSS were worse than LevelDB.
 - For sequential writes with strict durability, the 3-run median engine throughput was approximately 1.07 times that of LevelDB. Additional repetitions are required to establish the difference conclusively.
 
-These results provide evidence that MobileKV outperforms LevelDB in this fixed-scope host benchmark. However, throughput, energy use, thermal throttling, and real storage characteristics have not yet been measured on a physical iPhone. We do not currently claim that MobileKV outperforms LevelDB on real mobile hardware. The measurement conditions and complete results are documented in [outputs/benchmark-report.md](outputs/benchmark-report.md).
+These results provide evidence that KeyValueStore outperforms LevelDB in this fixed-scope host benchmark. However, throughput, energy use, thermal throttling, and real storage characteristics have not yet been measured on a physical iPhone. We do not currently claim that KeyValueStore outperforms LevelDB on real mobile hardware. The measurement conditions and complete results are documented in [outputs/benchmark-report.md](outputs/benchmark-report.md).
+
+The Swift package, library product, and importable module are all named `KeyValueStore`. The CLI product names and benchmark JSON engine identifier retain the historical `mobilekv-*` / `MobileKV` names so existing scripts and published measurements remain comparable. The existing `MobileKVDemo` app identity is also retained to preserve its bundle and store continuity.
 
 ## Supported environments
 
@@ -20,7 +22,7 @@ These results provide evidence that MobileKV outperforms LevelDB in this fixed-s
 
 ## Design
 
-Writes are first recorded as atomic batches in a CRC32C-protected WAL and then applied to the memtable. When the memtable reaches its configured size, MobileKV switches to a new WAL and flushes the immutable memtable to an SST. Each SST contains approximately 4 KiB prefix-compressed blocks, restart points, a Bloom filter, and block CRCs. The manifest is a checksummed snapshot of the complete state and is replaced in this order: temporary file, sync, rename, and directory sync.
+Writes are first recorded as atomic batches in a CRC32C-protected WAL and then applied to the memtable. When the memtable reaches its configured size, KeyValueStore switches to a new WAL and flushes the immutable memtable to an SST. Each SST contains approximately 4 KiB prefix-compressed blocks, restart points, a Bloom filter, and block CRCs. The manifest is a checksummed snapshot of the complete state and is replaced in this order: temporary file, sync, rename, and directory sync.
 
 Its primary properties are:
 
@@ -34,7 +36,7 @@ Its primary properties are:
 - The mobile-oriented default uses buffered reads with `pread` and a bounded LRU cache to limit RSS.
 - Memory-mapped reads are intended for read-heavy workloads. They reduce syscalls and block copies, but resident memory can exceed the cache limit.
 - An SST point lookup performs bounds-checked reads from a raw buffer pinned once and reads restart offsets in place after validating them. It does not construct an array for each lookup or create temporary `Data` for restart keys.
-- MobileKV distinguishes canonical user data from rebuildable caches and configures backup exclusion and the iOS Data Protection class at the directory boundary.
+- KeyValueStore distinguishes canonical user data from rebuildable caches and configures backup exclusion and the iOS Data Protection class at the directory boundary.
 - CRC32C includes a small C shim that uses ARMv8 hardware CRC on Apple Silicon. The database API, state management, and LSM implementation are written in Swift.
 
 The defaults are `.barrier` durability, a 4 MiB memtable, an 8 MiB block cache, `.buffered` SST reads, `.userData`, and `.completeUntilFirstAuthentication`.
@@ -45,7 +47,7 @@ Calls to `Database` are synchronous. In a UI app, do not repeatedly call it dire
 
 ```swift
 import Foundation
-import MobileKV
+import KeyValueStore
 
 let storeURL = FileManager.default.urls(
   for: .applicationSupportDirectory,
@@ -138,7 +140,7 @@ Run the `MobileKVDemo-Workspace` scheme in the iOS Simulator. The UI demonstrate
 
 ## Benchmarks
 
-The MobileKV runner emits one result as JSON per run.
+The legacy-named `mobilekv-bench` runner emits one result as JSON per run.
 
 ```bash
 swift run -c release \
@@ -213,7 +215,7 @@ Benchmarks/build-native-baseline.sh \
   --verify-checksums true
 ```
 
-`operationsPerSecond` and `throughput_ops_per_second` report throughput for timed calls to each engine's public API. `stableOperationsPerSecond` includes opening MobileKV, running the workload and specified maintenance, and closing MobileKV. Write-latency percentiles measure the latency of an entire batch, not individual puts.
+`operationsPerSecond` and `throughput_ops_per_second` report throughput for timed calls to each engine's public API. `stableOperationsPerSecond` includes opening KeyValueStore, running the workload and specified maintenance, and closing KeyValueStore. Write-latency percentiles measure the latency of an entire batch, not individual puts.
 
 ## Current limitations
 
@@ -227,4 +229,4 @@ Benchmarks/build-native-baseline.sh \
 - The simulator can verify functionality, but simulator benchmark results are not evidence of iPhone performance.
 - Performance, energy use, thermals, storage pressure, long-running soak testing, and real power-loss testing on a physical iPhone remain unverified.
 
-MobileKV is therefore currently a strong prototype with performance evidence and recovery tests. Before adopting it as a production database, benchmark it on physical devices and perform long-running fault injection using the target iPhone generation, real data distribution, and the app's lifecycle.
+KeyValueStore is therefore currently a strong prototype with performance evidence and recovery tests. Before adopting it as a production database, benchmark it on physical devices and perform long-running fault injection using the target iPhone generation, real data distribution, and the app's lifecycle.

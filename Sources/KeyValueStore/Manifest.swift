@@ -11,7 +11,7 @@ struct TableMetadata: Sendable, Equatable {
 
 /// The complete set of files that constitute one committed database version.
 ///
-/// MobileKV writes manifest snapshots atomically instead of replaying an
+/// KeyValueStore writes manifest snapshots atomically instead of replaying an
 /// unbounded metadata log during application launch.
 @usableFromInline
 struct StoreManifest: Sendable, Equatable {

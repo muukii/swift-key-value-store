@@ -1,7 +1,7 @@
 import Foundation
 import os
 import Testing
-@testable import MobileKV
+@testable import KeyValueStore
 
 @Suite("Mobile maintenance control")
 struct MaintenanceTests {

@@ -3,7 +3,7 @@ import os
 
 /// Limits one compaction attempt without making partial output authoritative.
 ///
-/// When a limit is reached, MobileKV deletes the temporary output and keeps the
+/// When a limit is reached, KeyValueStore deletes the temporary output and keeps the
 /// current table version unchanged. A later ``Database/compact(budget:)`` call
 /// starts again from the immutable input tables. This restart model avoids a
 /// persisted partial-compaction state that foreground reads would need to merge.
@@ -17,7 +17,7 @@ public struct CompactionBudget: Sendable, Equatable {
 
   /// Wall-clock time available to one attempt.
   ///
-  /// MobileKV checks this limit between input entries and before publishing the
+  /// KeyValueStore checks this limit between input entries and before publishing the
   /// output. A single file-system read cannot be interrupted midway. `nil`
   /// permits unlimited time; zero or a negative duration interrupts promptly.
   public var maximumDuration: Duration?

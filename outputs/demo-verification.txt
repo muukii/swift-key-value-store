@@ -1,5 +1,6 @@
 MobileKV Demo — iOS Simulator Verification
 Date: 2026-07-20 (Asia/Tokyo)
+Naming note: this historical demo evidence predates the public Swift module rename to KeyValueStore.
 
 Workspace
 - Generated `MobileKVDemo.xcworkspace`

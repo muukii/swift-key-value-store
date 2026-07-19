@@ -2,6 +2,8 @@
 
 Measurement date: 2026-07-20
 
+Naming note: these measurements were recorded under the historical `MobileKV` engine identifier. The public Swift package, product, and module are now named `KeyValueStore`; the benchmark identifier remains unchanged for comparability.
+
 ## Conclusion
 
 On an Apple Silicon macOS host, the final MobileKV implementation exceeded LevelDB in median throughput across the four primary configurations selected for the headline comparison. However, the strict-durability result is based on only three runs and the margin is small, so additional repetitions are required to establish a conclusive advantage.

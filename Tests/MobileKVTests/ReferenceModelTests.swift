@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import MobileKV
+@testable import KeyValueStore
 
 @Suite("Reference-model and corruption checks")
 struct ReferenceModelTests {

@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import MobileKV
+@testable import KeyValueStore
 
 @Suite("Bloom filter")
 struct BloomFilterTests {

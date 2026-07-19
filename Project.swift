@@ -22,7 +22,7 @@ let project = Project(
         "Demo/Sources",
       ],
       dependencies: [
-        .package(product: "MobileKV"),
+        .package(product: "KeyValueStore"),
       ],
       settings: .settings(base: [
         "ASSETCATALOG_COMPILER_APPICON_NAME": "",

@@ -3,13 +3,13 @@
 import PackageDescription
 
 let package = Package(
-  name: "MobileKV",
+  name: "KeyValueStore",
   platforms: [
     .iOS(.v17),
     .macOS(.v14),
   ],
   products: [
-    .library(name: "MobileKV", targets: ["MobileKV"]),
+    .library(name: "KeyValueStore", targets: ["KeyValueStore"]),
     .executable(name: "mobilekv-bench", targets: ["MobileKVBench"]),
     .executable(name: "mobilekv-crash-probe", targets: ["MobileKVCrashProbe"]),
   ],
@@ -19,20 +19,20 @@ let package = Package(
       publicHeadersPath: "include"
     ),
     .target(
-      name: "MobileKV",
+      name: "KeyValueStore",
       dependencies: ["CMobileKVCRC"]
     ),
     .executableTarget(
       name: "MobileKVBench",
-      dependencies: ["MobileKV"]
+      dependencies: ["KeyValueStore"]
     ),
     .executableTarget(
       name: "MobileKVCrashProbe",
-      dependencies: ["MobileKV"]
+      dependencies: ["KeyValueStore"]
     ),
     .testTarget(
       name: "MobileKVTests",
-      dependencies: ["MobileKV"]
+      dependencies: ["KeyValueStore"]
     ),
   ]
 )
