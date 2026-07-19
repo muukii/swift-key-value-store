@@ -7,6 +7,8 @@
 
 ## Design Decisions
 
+- The README is organized around three reader needs: installing and operating the package, understanding the implemented storage design, and reusing the Swift performance practices that produced measured improvements. Performance guidance distinguishes isolated measurements from unmeasured design choices, and it treats underscored attributes as narrow compiler contracts rather than general optimization switches.
+- Because the repository has no version tag, the installation example uses the real `main` dependency syntax but explicitly tells production clients to pin a revision until a release is tagged. Inventing a semantic version would produce a nonfunctional example.
 - The public Swift package, library product, and library module are renamed together from `MobileKV` to `KeyValueStore`, so client code uses `import KeyValueStore`. Test, benchmark, crash-probe, and demo targets keep their existing tool or app identity but now depend on and import `KeyValueStore`. This is intentionally source-breaking; the repository has no published release or known external client, so a deprecated compatibility shim would add a misleading second public module.
 - Stable non-Swift identifiers remain unchanged: the `mobilekv-bench` and `mobilekv-crash-probe` executable products, benchmark JSON engine ID, `CMobileKVCRC` C ABI, WAL magic, demo bundle ID, and existing demo store path. Historical benchmark and verification reports also retain `MobileKV` because that is the artifact label under which those measurements were recorded.
 - All tracked human-facing documentation is maintained in English. Translating the original research notes, README, and reports must preserve every metric, limitation, and technical conclusion without changing runtime behavior.
@@ -71,6 +73,7 @@
 
 ## Verification
 
+- A fresh external SwiftPM client built in Release mode against the local package, resolved `.product(name: "KeyValueStore", package: "swift-key-value-store")`, imported `KeyValueStore`, and compiled every public operation shown in the README: open/options, point operations, atomic batches, snapshots, prefix scans, flush, bounded compaction, cache release, and metrics. A separate fresh Release run passed all 37 tests in 12 suites. `git diff --check`, local-link checks, balanced Markdown fence checks, and the English-only prose scan also passed.
 - After the public rename, `swift package dump-package` reported `KeyValueStore` as the package, library product, and library target. A fresh Swift 6.4 Release test run passed all 37 tests in 12 suites, produced `KeyValueStore.swiftmodule`, and produced no `MobileKV.swiftmodule`. Xcode MCP then built the regenerated `MobileKVDemo` workspace for an iPhone 17 Pro / iOS 27.0 Simulator with zero errors and warnings; the build log compiled, linked, and copied the `KeyValueStore` module and its ABI metadata.
 - The final source passed all 37 tests in 12 suites under Swift 6.4 and Swift 6.3 Release builds. Added tests exercise raw point-lookup corruption boundaries for entry headers, restart-offset ordering, the first restart, value lengths, tombstones, and unknown kinds. The same 37 tests passed under AddressSanitizer and ThreadSanitizer.
 - After migration into the initial-commit checkout, all 37 tests in 12 suites passed again under Swift 6.4 Release with an independent `/tmp` scratch path. The crash probe, after moving scratch management to `mktemp`, also recovered 20,000 records in each of 10 runs and cleaned up its temporary directories.
@@ -108,6 +111,7 @@
 - It is not specified whether the primary use case is canonical user data or a rebuildable cache/index. The API keeps these profiles separate.
 - The product minimum deployment target remains unspecified. This deliverable uses iOS 17 and macOS 14 and does not expose `Span` or `RawSpan` through the public API.
 - The public repository has no license because no license choice was provided. A license must be selected before third parties can safely adopt or redistribute the package.
+- The repository has no version tag, so the README cannot yet give clients a stable semantic-version dependency. The documented `main` dependency is for evaluation; production clients should pin a revision until a release is tagged.
 
 ## Current Snapshot
 
@@ -125,3 +129,4 @@
 - A repository-wide scan found no remaining CJK prose in tracked text. Markdown heading, table-row, and code-fence counts were preserved for each translated document, and `git diff --check` passed.
 - A fresh Swift 6.4 Release run after the documentation update passed all 37 tests in 12 suites. No runtime source files changed.
 - Updated current documentation to use `KeyValueStore` for the public Swift package, product, and module while explicitly preserving historical `MobileKV` labels in benchmark and verification records.
+- Expanded `README.md` with compile-checked installation and usage guidance, a source-verified storage-design walkthrough, and measured Swift performance practices. The performance section separates quantified changes from optimizer visibility and correctness-only compiler contracts, records rejected experiments, and preserves the physical-iPhone limitation.
