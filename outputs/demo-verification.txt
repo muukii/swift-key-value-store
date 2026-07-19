@@ -1,0 +1,44 @@
+MobileKV Demo — iOS Simulator Verification
+Date: 2026-07-20 (Asia/Tokyo)
+
+Workspace
+- Generated `MobileKVDemo.xcworkspace`
+- Scheme: MobileKVDemo
+- Destination: iPhone 17 Pro, iOS 27.0 Simulator
+
+Build and launch evidence
+- Initial Xcode MCP build: success, 4.897 seconds, no errors.
+- The demo and engine sources changed while runtime verification was in progress.
+- Rebuild of the updated sources: success, 1.586 seconds, no errors.
+- Updated app install and launch: success; application state was Running.
+- Final Xcode MCP build in that runtime-verification session: success, 0.175 seconds, no errors.
+- Final build log was captured by Xcode MCP before the verification session ended.
+
+Post-optimization compatibility check
+- The later raw SST parser and WriteBatch ownership changes were not rerun through this UI flow.
+- The final production source was rebuilt with Xcode MCP for iPhone 17 Pro / iOS 27.0 Simulator: success, 1.546 seconds, no errors or warnings.
+
+Verified behavior
+1. The database opened successfully. The accessibility hierarchy reported `Connection, Open`.
+2. Seeded 1,000 deterministic entries and performed a `demo/` range scan. Visible rows included `demo/000000` / `Sample value 0`, `demo/000001` / `Sample value 1`, and later ordered rows.
+3. Flushed the mutable table to an SST. Metrics reported sequence 1,000, one SST, approximately 32 kB, and one active WAL.
+4. Put `demo/custom`, flushed again, and compacted multiple SSTs. The hierarchy reported `Last Compaction, Completed`; the table count returned to one.
+5. Released the block cache. The hierarchy reported `Block Cache, Zero kB` while retaining the cache hit/miss counters.
+6. Closed and reopened the database, then scanned `demo/` again. Recovered results included `demo/000000` / `Sample value 0` and subsequent ordered entries.
+7. On the final rebuilt binary, deleted `demo/custom`. The hierarchy reported `Last Operation, Delete`, `Affected, 1`, `Latest Sequence, 1,004`, and `Mutable Table, 35 bytes`.
+8. No crash, hang, or unexpected app exit occurred during the flow.
+
+Hierarchy evidence
+- Delete on final rebuilt binary: `Last Operation, Delete`, `Affected, 1`, `Latest Sequence, 1,004`.
+- Compaction/cache: `Last Compaction, Completed`, `SST Files, 1`, `Block Cache, Zero kB`.
+- Reopen/range: `demo/000000`, `Sample value 0`, followed by bytewise-ordered rows.
+
+Visual inspection
+- Dark-mode text and controls remained readable.
+- No overlapping labels, clipped controls, or off-screen-only required actions were found. The long metrics/results surface scrolls as expected.
+- `demo-metrics.png` shows the final rebuilt binary after a successful delete with live sequence/table metrics.
+
+Environment notes
+- The simulator initially presented a system-owned Apple Account Verification alert. It was dismissed using the hierarchy-derived `Not Now` target before app verification.
+- The iOS 27 beta DeviceInteraction synthesizer applied a vertical offset relative to some hierarchy frames. A first pass therefore activated adjacent maintenance controls. Re-reading the post-action hierarchy identified the discrepancy; the final Delete result was verified from operation and sequence labels. This was a tooling-coordinate issue, not an app wiring defect.
+- Runtime logs contained only simulator/Xcode beta accessibility and XPC diagnostics; no MobileKV exception, fatal error, or crash was present.

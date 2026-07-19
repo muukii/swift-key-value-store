@@ -1,0 +1,16 @@
+.DS_Store
+.build/
+.swiftpm/
+.tuist-cache/
+Derived/
+DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+*.xcresult
+*.dSYM/
+work/
+xcuserdata/
+*.xcuserstate
+*.profraw
+outputs/*.zip
+outputs/SHA256SUMS.txt
