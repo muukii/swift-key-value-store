@@ -7,6 +7,7 @@
 
 ## Design Decisions
 
+- The README includes the measured macOS host environment and final benchmark medians, not only relative headline claims. It keeps the full provenance report as the source of detail, distinguishes engine throughput from stable throughput, identifies each repetition count, preserves the historical `MobileKV` runner label, and marks the three-run strict-durability result as provisional.
 - The README is organized around three reader needs: installing and operating the package, understanding the implemented storage design, and reusing the Swift performance practices that produced measured improvements. Performance guidance distinguishes isolated measurements from unmeasured design choices, and it treats underscored attributes as narrow compiler contracts rather than general optimization switches.
 - Because the repository has no version tag, the installation example uses the real `main` dependency syntax but explicitly tells production clients to pin a revision until a release is tagged. Inventing a semantic version would produce a nonfunctional example.
 - The public Swift package, library product, and library module are renamed together from `MobileKV` to `KeyValueStore`, so client code uses `import KeyValueStore`. Test, benchmark, crash-probe, and demo targets keep their existing tool or app identity but now depend on and import `KeyValueStore`. This is intentionally source-breaking; the repository has no published release or known external client, so a deprecated compatibility shim would add a misleading second public module.
@@ -73,6 +74,7 @@
 
 ## Verification
 
+- For the README benchmark publication, every throughput, peak-RSS, storage, repetition-count, and mixed-latency figure was cross-checked against `outputs/benchmark-report.md`. Ratios recomputed from the reported medians round to the displayed values. `git diff --check`, the tracked-document CJK scan, README code-fence balance, and local-link target checks passed. No source file changed, so the correctness suites were not rerun for this documentation-only commit.
 - A fresh external SwiftPM client built in Release mode against the local package, resolved `.product(name: "KeyValueStore", package: "swift-key-value-store")`, imported `KeyValueStore`, and compiled every public operation shown in the README: open/options, point operations, atomic batches, snapshots, prefix scans, flush, bounded compaction, cache release, and metrics. A separate fresh Release run passed all 37 tests in 12 suites. `git diff --check`, local-link checks, balanced Markdown fence checks, and the English-only prose scan also passed.
 - After the public rename, `swift package dump-package` reported `KeyValueStore` as the package, library product, and library target. A fresh Swift 6.4 Release test run passed all 37 tests in 12 suites, produced `KeyValueStore.swiftmodule`, and produced no `MobileKV.swiftmodule`. Xcode MCP then built the regenerated `MobileKVDemo` workspace for an iPhone 17 Pro / iOS 27.0 Simulator with zero errors and warnings; the build log compiled, linked, and copied the `KeyValueStore` module and its ABI metadata.
 - The final source passed all 37 tests in 12 suites under Swift 6.4 and Swift 6.3 Release builds. Added tests exercise raw point-lookup corruption boundaries for entry headers, restart-offset ordering, the first restart, value lengths, tombstones, and unknown kinds. The same 37 tests passed under AddressSanitizer and ThreadSanitizer.
@@ -125,6 +127,8 @@
 
 ## Documentation Update Summary
 
+- Added a prominent macOS host benchmark section to `README.md` with the exact hardware and toolchain, reported throughput medians, peak RSS, post-close storage, repetition counts, and measurement limitations. The text exposes the slower buffered random-read result and higher mmap/mixed RSS, distinguishes the ratio of medians from the median paired ratio, and keeps the three-run strict-durability result provisional.
+- Renamed the runner section to `Reproducing the benchmarks` so recorded results and commands are distinct. The README links the complete report because raw per-run files from the final cross-engine measurement are not tracked.
 - Translated `README.md`, `implementation-notes.md`, `outputs/benchmark-report.md`, and `outputs/underscored-attributes-report.md` into technical English. `outputs/demo-verification.txt` was already English and required no changes.
 - A repository-wide scan found no remaining CJK prose in tracked text. Markdown heading, table-row, and code-fence counts were preserved for each translated document, and `git diff --check` passed.
 - A fresh Swift 6.4 Release run after the documentation update passed all 37 tests in 12 suites. No runtime source files changed.

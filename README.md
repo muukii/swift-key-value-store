@@ -2,14 +2,9 @@
 
 KeyValueStore is an LSM-tree key-value store with a Swift API, designed for private, persistent data within iOS apps. It implements a WAL, a memtable, SSTs, snapshots, flushing, compaction, and crash recovery.
 
-In a like-for-like comparison on an Apple Silicon macOS host, KeyValueStore produced the following results against LevelDB:
+On one Apple Silicon macOS host, KeyValueStore reported higher median engine throughput than LevelDB for buffered sequential fill, mmap random reads, a warm mixed read/write workload, and a three-run strict-durability fill. It was not better under every configuration or metric: the mobile-default buffered random-read mode was slower, mmap and mixed workloads used more peak resident memory, and mixed p50/p95 latency was higher. See [macOS host benchmark results](#macos-host-benchmark-results) for the measured values and limitations.
 
-- Buffered sequential writes achieved approximately 4.89 times the engine throughput and approximately 1.90 times the stable throughput, including open/close.
-- Random mmap reads achieved approximately 1.18 times the throughput and outperformed LevelDB in all 11 alternating measurement pairs.
-- A mixed read/write workload with a warm OS page cache achieved approximately 1.50 times the throughput, although its p50/p95 latency and RSS were worse than LevelDB.
-- For sequential writes with strict durability, the 3-run median engine throughput was approximately 1.07 times that of LevelDB. Additional repetitions are required to establish the difference conclusively.
-
-These results provide evidence that KeyValueStore outperforms LevelDB in this fixed-scope host benchmark. However, throughput, energy use, thermal throttling, and real storage characteristics have not yet been measured on a physical iPhone. We do not currently claim that KeyValueStore outperforms LevelDB on real mobile hardware. The measurement conditions and complete results are documented in [outputs/benchmark-report.md](outputs/benchmark-report.md).
+These are product-level measurements from one Mac, not evidence of physical-iPhone performance. Energy use, thermal throttling, device-flash behavior, background execution, and long-running operation on iPhone remain unmeasured.
 
 The Swift package, library product, and importable module are all named `KeyValueStore`. The CLI product names and benchmark JSON engine identifier retain the historical `mobilekv-*` / `MobileKV` names so existing scripts and published measurements remain comparable. The existing `MobileKVDemo` app identity is also retained to preserve its bundle and store continuity.
 
@@ -19,6 +14,60 @@ The Swift package, library product, and importable module are all named `KeyValu
 - iOS 17 or later
 - macOS 14 or later
 - Swift Package Manager
+
+## macOS host benchmark results
+
+The following values are the reported medians from the July 20, 2026 host run. The public package is now named `KeyValueStore`; the benchmark report and JSON retain the historical `MobileKV` engine identifier.
+
+| Item | Configuration |
+|---|---|
+| Hardware | MacBook Pro, Apple M5 Pro, 18 cores (6 Super + 12 Performance), 64 GB memory |
+| OS | macOS 26.5 |
+| Toolchain | Swift 6.4 (`swiftlang-6.4.0.25.4`); Xcode 27 beta 3 (`27A5218g`) |
+| KeyValueStore build | Release, optimization enabled |
+| LevelDB | Commit `7ee830d02b623e8ffe0b95d59a74db1e58da04c5`, Release |
+
+`Engine throughput` times calls to each engine's public API. `Open/workload/close throughput` also includes opening the database, the selected maintenance policy, and stable completion of close; it is not a long-running steady-state measurement. Values are logical operations per second.
+
+| Workload and metric | Reported samples | KeyValueStore | LevelDB | KeyValueStore / LevelDB |
+|---|---:|---:|---:|---:|
+| Buffered sequential fill — engine | 5 runs | 1,280,326 ops/s | 261,849 ops/s | 4.89x |
+| Buffered sequential fill — open/workload/close | 5 runs | 461,699 ops/s | 243,124 ops/s | 1.90x |
+| Random read — mmap engine | 11 alternating pairs | 726,791 ops/s | 616,858 ops/s | 1.178x |
+| Random read — buffered engine | 7 KeyValueStore runs; LevelDB median above | 480,899 ops/s | 616,858 ops/s | 0.780x |
+| Warm mixed read/write — mmap engine | 5 runs | 224,179 ops/s | 149,052 ops/s | 1.50x |
+| Strict sequential fill — engine | 3 runs | 28,005 ops/s | 26,213 ops/s | 1.07x |
+| Strict sequential fill — open/workload/close | 3 runs | 26,936 ops/s | 24,865 ops/s | 1.08x |
+
+Peak RSS is process-lifetime `ru_maxrss`, not a steady working-set measurement. Storage is measured after close. The report records both in approximate decimal MB.
+
+| Workload and configuration | KeyValueStore peak RSS | LevelDB peak RSS | KeyValueStore storage | LevelDB storage |
+|---|---:|---:|---:|---:|
+| Buffered sequential fill | 37.99 MB | 19.55 MB | 106.493 MB | 110.379 MB |
+| Random read — mmap | 134.91 MB | 114.13 MB | — | — |
+| Random read — buffered | 40.63 MB | 114.13 MB | — | — |
+| Warm mixed read/write — mmap | 155.25 MB | 131.06 MB | 128.07 MB | 133.07 MB |
+| Strict sequential fill | 11.94 MB | 12.16 MB | 10.608 MB | 10.593 MB |
+
+Important interpretations:
+
+- The 1.178x mmap result is the ratio of the two reported medians. The median of the 11 within-pair ratios was 1.174x, and KeyValueStore was faster in all 11 alternating pairs.
+- The default buffered random-read mode achieved 0.780x LevelDB's throughput while using approximately 0.36x its peak RSS. mmap is faster but opt-in because its resident pages are not bounded by the block-cache limit.
+- The warm mixed workload achieved 1.50x aggregate throughput. The report's runner-specific percentiles show 44.6% higher p50 and 30.0% higher p95 latency, but 24.9% lower p99 latency; peak RSS was 18.5% higher.
+- The strict-durability advantage is provisional. It is based on only three runs and a 6.8% engine-throughput margin, which is too little evidence for a conclusive claim.
+
+### Measurement scope and caveats
+
+- Standard workloads use 100,000 deterministic 16-byte keys, 1,024-byte values, and seed 24,301. Fill uses batches of 100 writes; read and mixed latency samples contain one operation. Strict fill uses 10,000 entries and 100-write batches.
+- Both engines use a 4 MiB write buffer, an 8 MiB read cache, approximately 4 KiB data blocks, a 10-bit-per-key Bloom filter, disabled compression, and checksum verification. Runs use natural close rather than a benchmark-only forced compaction.
+- Fill, random-read, and mixed runs use buffered durability. Strict fill uses KeyValueStore `.strict` (`F_FULLFSYNC`) and LevelDB synchronous writes.
+- Read and mixed measurements start a fresh process with a warm OS page cache; they are not cold reads from device storage. Mixed uses a 70% get, 20% put, and 10% delete trace.
+- KeyValueStore uses ARMv8 hardware CRC32C on this host. The pinned upstream LevelDB build uses its portable CRC implementation without the optional Google CRC32C library. This is a product comparison, not an equal-CRC or Swift-versus-C++ microbenchmark.
+- The Swift and C runners use slightly different percentile-rank formulas, so detailed runner-reported latency values remain in the full report rather than serving as the primary cross-engine result here.
+- Raw per-run files for the final cross-engine measurement are not tracked. These tables reproduce the summarized medians preserved in the report and cannot be independently recomputed from committed raw data.
+- No physical-iPhone throughput, energy, thermal, flash-storage, background-execution, or long-running soak result is claimed.
+
+See [the complete benchmark report](outputs/benchmark-report.md) for workload-specific latency, file-count, storage, and methodology details.
 
 ## Installation
 
@@ -358,7 +407,7 @@ Run the `MobileKVDemo-Workspace` scheme in the iOS Simulator. The UI demonstrate
 - Recovery after close/reopen
 - Bounded maintenance tied to background transitions and memory warnings
 
-## Benchmarks
+## Reproducing the benchmarks
 
 The legacy-named `mobilekv-bench` runner emits one result as JSON per run.
 
